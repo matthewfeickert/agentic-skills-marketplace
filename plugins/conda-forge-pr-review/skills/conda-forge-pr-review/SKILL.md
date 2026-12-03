@@ -166,6 +166,28 @@ For anything it reports under `REVIEW`, decide by hand:
 
 The pip invocation in the build script must be only `${{ PYTHON }} -m pip install . -vv` in a v1 `recipe.yaml`, or `{{ PYTHON }} -m pip install . -vv` in a v0 `meta.yaml`, as in the [pure-Python example recipe](https://conda-forge.org/docs/maintainer/example_recipes/pure-python/). Both rattler-build and conda-build now apply `--no-deps` and `--no-build-isolation` to pip themselves, so the script reports either flag as a mismatch. Remove them in a **separate commit** after the bot's commits, e.g. `MNT: Remove redundant pip flags`. Other differences from that line (e.g. `--ignore-installed`, `--no-cache-dir`, or installing a subdirectory) are reported for review: drop flags that only repeat pip defaults or build-tool settings, and keep anything the build needs. The rule applies to any recipe that runs pip, e.g. a Rust package built with maturin, but only `compare_requirements.py` checks it, and only for a v1 `recipe.yaml`. For a v0 `meta.yaml` or another package type, check by hand, e.g. `grep -rn 'pip install' recipe/`, and check a v0 recipe's PyPI `source.url` by hand against [Check `source.url`](#check-sourceurl) too.
 
+#### Test `noarch: python` packages against `python_min` and the latest Python
+
+A `noarch: python` package installs on every Python at or above `python_min`, so conda-forge's linter hints (R1-004) when a `tests[].python` test runs against only a single `python_version`. Run the linter from the feedstock root to check for the hint:
+
+```bash
+conda-smithy recipe-lint --conda-forge recipe
+```
+
+Fix it when the output contains `` only runs against a single `python_version` ``. The check uses conda-smithy's own rule, so it stays in step with what conda-forge CI reports (it needs conda-smithy 2026.8 or newer). It only applies to v1 `recipe.yaml` recipes, and the linter skips it when `requirements.run` has an upper bound on `python`. For each `python` test whose `python_version` is missing, a single value, or only `python_min` values, set it to both ends of the range, as the hint suggests:
+
+```yaml
+tests:
+  - python:
+      imports:
+        - <module>
+      python_version:
+        - ${{ python_min }}.*
+        - "*"
+```
+
+Keep the test's other keys (`imports`, `pip_check`) unchanged, and in a multi-output recipe fix the tests of each `noarch: python` output. Make the change in a **separate commit** after the bot's commits, e.g. `MNT: Test against python_min and latest Python`, and run the linter again to confirm the hint is gone. Fix only this hint here, and report any other lints or hints in the output to the user without acting on them. The tests now also run on the latest Python, so a failure there in the PR's CI is a real incompatibility of the new version, not a recipe problem; report it.
+
 ### R packages
 
 R feedstocks (`r-<name>`) take their source from CRAN (usually a list of two URLs: `{{ cran_mirror }}/src/contrib/<name>_<version>.tar.gz` and the `src/contrib/Archive/<name>/` fallback) or from a GitHub tag. Their dependency metadata is the package's `DESCRIPTION` file, not PyPI. Run from the feedstock root:
@@ -328,6 +350,7 @@ Tell the user:
 - for rebuild PRs, the PR's and `main`'s build numbers, and whether the build number had to be restored
 - whether the bot changed `source.url`, and whether the URL was changed to the `files.pythonhosted.org/packages/source` form
 - for Python recipes, whether redundant pip flags were removed from the build script
+- for `noarch: python` recipes, whether the linter hinted at a single-`python_version` test and how the tests were changed
 - the validation result for run and host requirements: what mismatched, what the requirements commit changed, and any new floors that conda-forge cannot yet satisfy
 - for Rust and Go packages, the `Cargo.lock`/`go.mod` changes in brief, any new native or cgo dependencies and how they were resolved, the compiler-version check, the license check and any license commit, and the `REVIEW` lines left for the user
 - the local build result, if one was run, and the cause of any CI failure found on the PR
