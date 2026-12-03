@@ -40,7 +40,7 @@ Also look at the repository's commit history (`git log --format='%h %an: %s' ori
 
 Run these after fetching `main` and before changing anything. If any of them fails, stop: don't rebase or push. Tell the user which check failed and what you found, and leave any action on the PR itself (e.g. closing a superseded PR) to them.
 
-1. **Tools:** `command -v git gh pixi curl conda-smithy` prints all five paths, and `gh auth status` shows a logged-in account.
+1. **Tools:** `command -v git gh pixi curl conda-smithy` prints all five paths, `conda-smithy --version` is 2026.8 or newer (older versions lack the linter hint that [Lint the recipe](#lint-the-recipe) fixes), and `gh auth status` shows a logged-in account.
 2. **The PR is open:** `state` is `OPEN`.
 3. **The branch can be pushed:** the head owner is not `conda-forge` (the scope rules forbid pushing to `conda-forge/<feedstock>`). Unless the head repository belongs to the user (`gh api user -q .login`), `maintainerCanModify` must be `true`, or GitHub refuses the push.
 4. **The version is not a downgrade.** Compare the version on `main` with the PR's:
@@ -249,6 +249,28 @@ pixi exec --force-reinstall rattler-build build --recipe recipe -m .ci_support/l
 
 Check that it ends with `all tests passed!` and that the installed version is the real one (e.g. `Successfully installed <name>-<version>`), not `0+unknown` or `0.0.0`.
 
+### Lint the recipe
+
+Run conda-forge's linter once, after any requirements commit, so its result reflects the final recipe:
+
+```bash
+conda-smithy recipe-lint --conda-forge recipe
+```
+
+Report its lints and hints to the user, and fix only the ones listed here:
+
+- **`noarch: python` tests on a single Python** (`` only runs against a single `python_version` ``): a `noarch: python` package installs on every Python at or above `python_min`, so its tests should cover both ends of that range. In each `python` test whose `python_version` is missing, a single value, or only `python_min` values, set it as the hint suggests, keeping the test's other keys (`imports`, `pip_check`) and fixing each `noarch: python` output of a multi-output recipe:
+
+  ```yaml
+  tests:
+    - python:
+        python_version:
+          - ${{ python_min }}.*
+          - "*"
+  ```
+
+  Make the change in a **separate commit** after the bot's commits, e.g. `MNT: Test against python_min and latest Python`, and run the linter again to confirm the hint is gone. Report a CI test failure on the latest Python as an upstream incompatibility, not a recipe problem.
+
 ## 5. Regenerate
 
 **Invariant:** if the PR contains a regeneration commit (`MNT: Re-rendered with conda-smithy ...`), it must be the last commit on the branch, and there must be only one. A "No changes made" result from `conda-smithy regenerate -c` does **not** mean the invariant holds: when an earlier regeneration commit is still in the PR history (common when the PR was already based on `main`, so the rebase had nothing to drop), regenerating after a later requirements commit reports "No changes" because the earlier commit already produced identical files, and that commit stays in the middle of the history.
@@ -328,6 +350,7 @@ Tell the user:
 - for rebuild PRs, the PR's and `main`'s build numbers, and whether the build number had to be restored
 - whether the bot changed `source.url`, and whether the URL was changed to the `files.pythonhosted.org/packages/source` form
 - for Python recipes, whether redundant pip flags were removed from the build script
+- the linter's lints and hints, and for `noarch: python` recipes how the tests were changed for a single-`python_version` hint
 - the validation result for run and host requirements: what mismatched, what the requirements commit changed, and any new floors that conda-forge cannot yet satisfy
 - for Rust and Go packages, the `Cargo.lock`/`go.mod` changes in brief, any new native or cgo dependencies and how they were resolved, the compiler-version check, the license check and any license commit, and the `REVIEW` lines left for the user
 - the local build result, if one was run, and the cause of any CI failure found on the PR
