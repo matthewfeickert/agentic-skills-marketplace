@@ -154,6 +154,16 @@ def main():
         print("MISMATCH: PyPI source.url is not of the form "
               f"https://files.pythonhosted.org/packages/source/{name[0]}/{name}/<sdist-filename with ${{{{ version }}}}>")
 
+    # The example recipe above keeps only version in context and writes the
+    # package name literally in package.name and source.url. A templated
+    # package.name also makes conda-smithy's linter report a mismatched
+    # feedstock name.
+    name_ok = "name" not in context
+    if not name_ok:
+        uses = [line.strip() for line in open(args.recipe) if re.search(r"\$\{\{\s*name\b", line)]
+        print(f"MISMATCH: context defines name; remove it and write {render(recipe['package']['name'], context)!r} "
+              f"literally where it is used: {uses}")
+
     # rattler-build and conda-build apply --no-deps and --no-build-isolation to
     # pip themselves, so recipes use only `${{ PYTHON }} -m pip install . -vv`,
     # as in the example recipe above.
@@ -265,7 +275,7 @@ def main():
     python_ok = requires_python is None or python_min is None or requires_python.replace(" ", "") == f">={python_min}"
     if not python_ok:
         print("MISMATCH: Requires-Python does not match python_min")
-    ok = sha_ok and url_ok and pip_ok and python_ok and host_ok and not (only_recipe or only_sdist or bounds)
+    ok = sha_ok and url_ok and name_ok and pip_ok and python_ok and host_ok and not (only_recipe or only_sdist or bounds)
     print("RESULT:", "MATCH" if ok else "MISMATCH")
     sys.exit(0 if ok else 1)
 

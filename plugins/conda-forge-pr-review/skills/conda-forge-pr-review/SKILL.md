@@ -123,6 +123,15 @@ curl -sL https://files.pythonhosted.org/packages/source/<l>/<name>/<sdist-filena
 
 If the PR's CI failed with a `503 Service Unavailable` while downloading the source, that is a transient PyPI outage, not a recipe problem. Don't change the URL to work around it; report it so the job can be rerun.
 
+### Remove `name` from the recipe context
+
+The [pure-Python example recipe](https://conda-forge.org/docs/maintainer/example_recipes/pure-python/) keeps only `version` in `context` and writes the package name literally in `package.name` and in `source.url`. A recipe that defines `name` in `context` and templates it (e.g. `name: ${{ name|lower }}` or `.../source/${{ name[0] }}/${{ name }}/...`) also makes `conda-smithy recipe-lint --conda-forge` report "Mismatched feedstock name in the recipe". If `context` defines `name`, after the PR's changes or already on `main`:
+
+1. Remove `name` from `context`, and replace every use of it with the literal name: `package.name`, `source.url` (e.g. `https://files.pythonhosted.org/packages/source/j/jacobi/jacobi-${{ version }}.tar.gz`), and any other place it appears, such as test imports or `about` URLs. Find them with `grep -n '\${{ *name' recipe/recipe.yaml`. Keep the sdist filename's spelling, which may use `_` where the package name uses `-`.
+2. Commit this in a **separate commit** after the bot's version commit and after any `MNT: Use files.pythonhosted.org source URL` commit, e.g. `MNT: Remove name from recipe context`, with a body that explains why.
+
+`compare_requirements.py` in step 3 reports a `name` in `context` as a mismatch and lists the lines that use it. The other scripts don't check it, so for R, Rust and Go recipes check by hand with the same `grep`.
+
 ## 3. Validate run and host requirements against the package metadata
 
 Pick the script by package type, from the compilers in `requirements.build`:
@@ -148,7 +157,7 @@ Run the bundled script from the feedstock root:
 pixi exec --force-reinstall -s python -s pyyaml -s packaging -- python "${CLAUDE_SKILL_DIR}"/scripts/compare_requirements.py recipe/recipe.yaml
 ```
 
-It downloads the sdist for the recipe's version and checks that `source.sha256` matches it and that a PyPI `source.url` has the `files.pythonhosted.org/packages/source` form (see [Check `source.url`](#check-sourceurl)). It also checks the pip invocation in the build script (see [pip flags](#pip-flags)). It then compares two sets of requirements:
+It downloads the sdist for the recipe's version and checks that `source.sha256` matches it and that a PyPI `source.url` has the `files.pythonhosted.org/packages/source` form (see [Check `source.url`](#check-sourceurl)), and that `context` doesn't define `name` (see [Remove `name` from the recipe context](#remove-name-from-the-recipe-context)). It also checks the pip invocation in the build script (see [pip flags](#pip-flags)). It then compares two sets of requirements:
 
 - **Run requirements:** `Requires-Dist` and `Requires-Python` from `PKG-INFO` (not `pyproject.toml`, which can use dynamic metadata) against `requirements.run` and `context.python_min`. Any dependency only in the recipe, only in the sdist, or with different bounds is a mismatch.
 - **Host requirements:** `[build-system].requires` from the sdist's `pyproject.toml` against `requirements.host`. Only a build requirement missing from host is a mismatch. A renamed or replaced build tool shows up here, e.g. upstream `versioneer` vs. recipe `versioneer-518`. **Don't add version bounds to host requirements**, because conda-forge avoids them. Upstream build-tool bounds that the host entries lack (e.g. `setuptools>=61.0`, `hatchling>=1.27,<1.32`) are printed as `info` only, so leave them out. `wheel` is ignored, and host-only entries such as `pip` are informational.
@@ -349,6 +358,7 @@ Tell the user:
 - how conflicts were resolved, and that the sha256 was verified
 - for rebuild PRs, the PR's and `main`'s build numbers, and whether the build number had to be restored
 - whether the bot changed `source.url`, and whether the URL was changed to the `files.pythonhosted.org/packages/source` form
+- whether `name` was removed from the recipe context and written literally in `package.name` and `source.url`
 - for Python recipes, whether redundant pip flags were removed from the build script
 - the linter's lints and hints, and for `noarch: python` recipes how the tests were changed for a single-`python_version` hint
 - the validation result for run and host requirements: what mismatched, what the requirements commit changed, and any new floors that conda-forge cannot yet satisfy
