@@ -1,0 +1,12 @@
+{
+  "name": "joss-editor-submission-match",
+  "description": "Suggest the best-matched handling editors for a Journal of Open Source Software (JOSS) submission, by comparing the paper with the research areas and capacity listed on its track's editors page, with a motivating reason for each.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Matthew Feickert",
+    "url": "https://github.com/matthewfeickert"
+  },
+  "repository": "https://github.com/matthewfeickert/agentic-skills-marketplace",
+  "license": "MIT",
+  "keywords": ["joss", "journal-of-open-source-software", "editor", "editorial", "editorialbot", "review"]
+}
