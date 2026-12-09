@@ -22,12 +22,16 @@ import json
 import re
 import sys
 
+# EDITORIALBOT, TITLE_PREFIX, marker(), handles(), and first_handle() are
+# copied from joss-paper-checks' scripts/parse_review_issue.py, as each skill
+# is installed on its own. Keep them in sync with it.
 EDITORIALBOT = "editorialbot"
 # Issue titles are "[REVIEW]: <paper title>" or "[PRE REVIEW]: <paper title>"
 TITLE_PREFIX = re.compile(r"^\s*\[(?:PRE[ -]?)?REVIEW\]:\s*", re.IGNORECASE)
 TRACK_LABEL = re.compile(r"^Track:\s*(\d+)\s*\((.+)\)\s*$")
 EDITOR_COMMAND = re.compile(r"^\s*@editorialbot\s+(invite|assign)\s+@([A-Za-z0-9-]+)\s+as\s+editor\b", re.MULTILINE | re.IGNORECASE)
-# One entry of a "most similar historical JOSS papers" comment:
+SIMILARITY_COMMENT = "most similar historical JOSS papers"
+# One entry of a similarity comment:
 #   [Title](https://github.com/openjournals/joss-reviews/issues/6384)
 #   Submitting author: ```@handle```
 #   Handling editor: ```@handle (Active)```
@@ -37,20 +41,29 @@ SIMILAR_PAPER = re.compile(
     r"^\[(?P<title>.+)\]\((?P<url>https://github\.com/openjournals/joss-reviews/issues/\d+)\)\s*\n"
     r"Submitting author:\s*`*@?(?P<author>[^`\n]*?)`*\s*\n"
     r"Handling editor:\s*`*@?(?P<editor>[^`\s]*)\s*(?:\((?P<status>[^)]*)\))?`*\s*\n"
-    r"Reviewers:\s*`*(?P<reviewers>[^`\n]*)`*\s*\n"
+    r"Reviewers:.*\n"
     r"Similarity score:\s*(?P<score>[0-9.]+)",
     re.MULTILINE,
 )
 
 
 def marker(body, name):
-    """Return the text between <!--name--> and <!--end-name-->, without HTML tags, or None."""
+    """Return the text between <!--name--> and <!--end-name-->, or None.
+
+    HTML tags are removed, as some values (e.g. the archive DOI) can be
+    rendered as links.
+    """
     match = re.search(rf"<!--{name}-->(.*?)<!--end-{name}-->", body, re.DOTALL)
     return re.sub(r"<[^>]+>", "", match.group(1)).strip() if match else None
 
 
+def first_handle(body, name):
+    """Return the first GitHub handle in the marker's value, or None."""
+    return (handles(marker(body, name)) or [None])[0]
+
+
 def handles(text):
-    """Return the GitHub handles in a text, without the leading @."""
+    """Return the GitHub handles in a marker value, without the leading @."""
     return re.findall(r"@([A-Za-z0-9-]+)", text or "")
 
 
@@ -58,25 +71,26 @@ def similar_papers(comments):
     """Merge the papers of every editorialbot similarity comment, keyed by review issue URL."""
     papers = {}
     for comment in comments:
-        if comment["author"]["login"] != EDITORIALBOT or "most similar historical JOSS papers" not in comment["body"]:
+        if comment["author"]["login"] != EDITORIALBOT or SIMILARITY_COMMENT not in comment["body"]:
             continue
-        for match in SIMILAR_PAPER.finditer(comment["body"]):
+        matches = list(SIMILAR_PAPER.finditer(comment["body"]))
+        if not matches:
+            # editorialbot changed the entry format, so SIMILAR_PAPER needs updating
+            print(f"WARNING: no papers parsed from the similarity comment of {comment['createdAt']}", file=sys.stderr)
+        for match in matches:
             score = float(match["score"])
             paper = papers.setdefault(
                 match["url"],
                 {
                     "title": match["title"],
                     "review_issue": match["url"],
-                    "submitting_author": match["author"].lstrip("@") or None,
+                    "submitting_author": match["author"] or None,
                     "handling_editor": match["editor"] or None,
                     "handling_editor_status": match["status"],
-                    "reviewers": handles(match["reviewers"]),
                     "max_score": score,
-                    "times_listed": 0,
                 },
             )
             paper["max_score"] = max(paper["max_score"], score)
-            paper["times_listed"] += 1
     return sorted(papers.values(), key=lambda paper: paper["max_score"], reverse=True)
 
 
@@ -102,26 +116,24 @@ def main():
         print("ERROR: no <!--target-repository--> marker in the issue body", file=sys.stderr)
         sys.exit(2)
 
-    labels = [label["name"] for label in issue["labels"]]
-    track = None
-    for label in labels:
+    track, labels = None, []
+    for label in (label["name"] for label in issue["labels"]):
         if match := TRACK_LABEL.match(label):
             track = {"id": int(match[1]), "label": label, "editors_page": f"https://joss.theoj.org/editors?track_id={match[1]}"}
+        else:
+            labels.append(label)
 
-    editor = (handles(marker(body, "editor")) or [None])[0]
     comments = issue["comments"]
     result = {
-        "issue_number": issue["number"],
-        "issue_url": issue["url"],
         "title": TITLE_PREFIX.sub("", issue["title"]).strip(),
-        "submitting_author_handle": (handles(marker(body, "author-handle")) or [None])[0],
+        "submitting_author_handle": first_handle(body, "author-handle"),
         "repository": repository.removesuffix(".git").rstrip("/"),
         # An empty branch means the paper is on the default branch
         "branch": marker(body, "branch") or None,
         # None while the editor is "Pending"
-        "editor": editor,
+        "editor": first_handle(body, "editor"),
         "track": track,
-        "labels": [label for label in labels if not TRACK_LABEL.match(label)],
+        "labels": labels,
         "editor_commands": editor_commands(comments),
         "similar_papers": similar_papers(comments),
     }
