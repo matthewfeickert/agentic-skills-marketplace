@@ -17,6 +17,11 @@
       "name": "joss-paper-checks",
       "source": "./plugins/joss-paper-checks",
       "description": "Check a paper submitted to the Journal of Open Source Software (JOSS) for spelling and grammar errors, mismatches with the review issue's metadata, broken URLs and DOIs, and logical inconsistencies, and find DOIs for the references that editorialbot's reference check skipped or could not find."
+    },
+    {
+      "name": "joss-editor-submission-match",
+      "source": "./plugins/joss-editor-submission-match",
+      "description": "Suggest the best-matched handling editors for a Journal of Open Source Software (JOSS) submission, by comparing the paper with the research areas and capacity listed on its track's editors page, with a motivating reason for each."
     }
   ]
 }
