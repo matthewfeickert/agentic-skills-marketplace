@@ -483,15 +483,21 @@ def compare_bins(report, recipe, built, certain):
         report.info(f"built binaries not tested: {untested}")
 
 
-def compiler_versions(feedstock_root, keys, package):
-    """Versions of a compiler that CI can use: pinned in .ci_support, else the newest on conda-forge."""
-    pinned = set()
+def ci_support_versions(feedstock_root, keys):
+    """Versions that the .ci_support variants set for any of the keys, oldest first."""
+    versions = set()
     for path in Path(feedstock_root, ".ci_support").glob("*.yaml"):
         config = yaml.safe_load(path.read_text()) or {}
         for key in keys:
-            pinned.update(str(v) for v in config.get(key) or [])
+            versions.update(str(v) for v in config.get(key) or [])
+    return sorted(versions, key=version_tuple)
+
+
+def compiler_versions(feedstock_root, keys, package):
+    """Versions of a compiler that CI can use: pinned in .ci_support, else the newest on conda-forge."""
+    pinned = ci_support_versions(feedstock_root, keys)
     if pinned:
-        return sorted(pinned, key=version_tuple), "pinned in .ci_support"
+        return pinned, "pinned in .ci_support"
     try:
         latest = json.loads(fetch(f"https://api.anaconda.org/package/conda-forge/{package}"))["latest_version"]
     except Exception as e:  # the comparison is skipped, never guessed
