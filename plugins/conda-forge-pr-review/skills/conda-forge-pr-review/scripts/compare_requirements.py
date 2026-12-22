@@ -19,6 +19,7 @@ import tarfile
 import tomllib
 import traceback
 import urllib.error
+from pathlib import Path
 
 import yaml
 from packaging.requirements import Requirement
@@ -26,7 +27,7 @@ from packaging.specifiers import Specifier, SpecifierSet
 from packaging.version import Version
 from packaging.utils import canonicalize_name
 
-from compiled_recipe import Recipe
+from compiled_recipe import Recipe, ci_support_versions
 from download import fetch
 
 # PyPI name -> conda-forge name, where they differ by convention.
@@ -107,6 +108,20 @@ def diff_bounds(recipe, sdist):
         for k in recipe.keys() & sdist.keys()
         if clauses(recipe[k]) != clauses(sdist[k])
     }
+
+
+def python_min_ok(requires_python, python_min, global_min):
+    # python_min must be at least upstream's minimum. It may be higher only up to
+    # conda-forge's global minimum, because conda-forge can drop old Pythons
+    # before upstream does.
+    if requires_python is None or python_min is None:
+        return True
+    specs = list(SpecifierSet(requires_python))
+    if len(specs) != 1 or specs[0].operator != ">=":
+        return False  # e.g. an upper bound, which python_min can't express
+    upstream = Version(specs[0].version)
+    highest = max(upstream, Version(global_min)) if global_min else upstream
+    return upstream <= Version(str(python_min)) <= highest
 
 
 def main():
@@ -217,8 +232,13 @@ def main():
             run_reqs.pop(dep)
             implied_notes.append(f"recipe lists {dep}, which is redundant with {parent} (leave existing entries unless asked)")
 
-    python_min = context.get("python_min")
-    print(f"Requires-Python: {requires_python} | recipe python_min: {python_min}")
+    # conda-smithy records conda-forge's global python_min in .ci_support, even
+    # when the recipe context overrides it. None for recipes that don't use it.
+    feedstock_root = Path(args.recipe).resolve().parent.parent
+    global_min = next(iter(ci_support_versions(feedstock_root, ["python_min"])), None)
+    python_min = context.get("python_min", global_min)
+    print(f"Requires-Python: {requires_python} | recipe python_min: {context.get('python_min')} "
+          f"| conda-forge python_min (.ci_support): {global_min}")
     only_recipe = sorted(set(run_reqs) - set(sdist_reqs))
     only_sdist = sorted(set(sdist_reqs) - set(run_reqs))
     bounds = diff_bounds(run_reqs, sdist_reqs)
@@ -272,9 +292,9 @@ def main():
             print(f"REVIEW conditional recipe host entries (not compared): {host_skipped}")
         host_ok = not host_missing
 
-    python_ok = requires_python is None or python_min is None or requires_python.replace(" ", "") == f">={python_min}"
+    python_ok = python_min_ok(requires_python, python_min, global_min)
     if not python_ok:
-        print("MISMATCH: Requires-Python does not match python_min")
+        print("MISMATCH: python_min must be at least upstream's minimum Python, and above it only up to conda-forge's python_min")
     ok = sha_ok and url_ok and name_ok and pip_ok and python_ok and host_ok and not (only_recipe or only_sdist or bounds)
     print("RESULT:", "MATCH" if ok else "MISMATCH")
     sys.exit(0 if ok else 1)
